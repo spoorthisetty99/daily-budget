@@ -72,7 +72,7 @@ def now():
 STATIC = {'/', '/index.html', '/styles.css', '/app.js', '/sw.js', '/manifest.webmanifest',
           '/icon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'}
 
-DEFAULT_SETTINGS = {'income': 0, 'rollover': True, 'reminderTime': '21:00', 'notify': False, 'startDate': None,
+DEFAULT_SETTINGS = {'income': 0, 'rollover': True, 'fromBanks': False, 'reminderTime': '21:00', 'notify': False, 'startDate': None,
                     'fixed': [], 'myName': '', 'accounts': [], 'investments': []}
 
 
@@ -266,7 +266,31 @@ def base_daily(s, k):
     return max(0, s['settings']['income'] - fixed_total(s)) / days_in_month(k)
 
 
+def bank_total(s):
+    return sum(float(a.get('balance') or 0) for a in s['settings'].get('accounts') or [])
+
+
+def from_banks(s):
+    return bool(s['settings'].get('fromBanks')) and bool(s['settings'].get('accounts'))
+
+
+def fixed_due(s, k, before=None):
+    """Fixed costs of k's month not paid yet: a spend tagged Fixed before `before` counts as paid."""
+    before = before or k
+    paid = sum(t['amount'] for t in s['txns']
+               if not t.get('kind') and t.get('category') == 'Fixed' and month_start(k) <= t['date'] < before)
+    return max(0, fixed_total(s) - paid)
+
+
+def bank_budget(s, k):
+    """(Money in the banks when day k began - fixed costs still to pay) / days left in the month."""
+    at_start = bank_total(s) - sum(float(t.get('bal') or 0) for t in s['txns'] if t.get('bal') and t['date'] >= k)
+    return max(0, (at_start - fixed_due(s, k)) / (days_between(k, month_end(k)) + 1))
+
+
 def budget_for(s, k):
+    if from_banks(s) and k >= today():
+        return bank_budget(s, k)
     base = base_daily(s, k)
     st = s['settings']
     if not st['rollover']:
@@ -282,6 +306,8 @@ def budget_for(s, k):
 
 def preview_tomorrow(s, k):
     t = add_days(k, 1)
+    if from_banks(s):
+        return bank_budget(s, t)
     return base_daily(s, t) if month_start(t) != month_start(k) else budget_for(s, t)
 
 
@@ -291,7 +317,7 @@ def summary_text():
         return 'Open Daily Budget and set your monthly income first.'
     k = today()
     budget, spent = budget_for(s, k), spent_on(s, k)
-    roll = s['settings']['rollover']
+    roll = s['settings']['rollover'] or from_banks(s)
     tomorrow = preview_tomorrow(s, k)
     if spent <= budget:
         tail = f' Tomorrow you get {inr(tomorrow)}.' if roll else ''

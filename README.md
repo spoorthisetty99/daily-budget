@@ -21,6 +21,8 @@ which goes green → yellow → red as it drains. At night you get a
   alert's name matches) and doesn't count against that day.
 - **Rollover** (toggle) — what's left of the month is spread over the remaining days, so underspending
   raises tomorrow's budget and overspending lowers it.
+- **Budget from your banks** (toggle) — instead of the income plan, the daily budget is the money in your saved
+  bank accounts, less fixed costs not yet paid this month, ÷ the days left. Spends you tag with a bank lower it.
 - **Nightly summary** — browser notification at a time you choose, e.g.
   *"You spent ₹4,200 vs your ₹3,333 budget — ₹867 over. Tomorrow's budget drops to ₹3,290."*
   The same summary also appears on the Today tab after that time.

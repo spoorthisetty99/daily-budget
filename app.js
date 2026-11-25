@@ -8,6 +8,7 @@ const DEFAULT_STATE = {
   settings: {
     income: 0,
     rollover: true,          // underspend today → higher budget tomorrow
+    fromBanks: false,        // daily budget = (money in your banks − fixed costs still to pay) ÷ days left
     reminderTime: '21:00',   // nightly "how did you do" notification
     notify: false,
     startDate: null,         // first day tracking started (YYYY-MM-DD)
@@ -255,14 +256,38 @@ const spentOn = (k) => state.txns.filter((t) => t.date === k && counts(t)).reduc
 const spentBetween = (from, toExclusive) =>
   state.txns.filter((t) => t.date >= from && t.date < toExclusive && counts(t)).reduce((s, t) => s + t.amount, 0);
 
+/* ---- Budget from what's in your banks (Settings → "Budget from my bank balances") ---- */
+
+const bankTotal = () => (state.settings.accounts || []).reduce((s, a) => s + (Number(a.balance) || 0), 0);
+const fromBanks = () => !!state.settings.fromBanks && (state.settings.accounts || []).length > 0;
+
+/** Fixed costs of k's month not paid yet: a spend tagged Fixed before `before` counts as paid. */
+function fixedDue(k, before = k) {
+  const paid = state.txns
+    .filter((t) => isDaily(t) && t.category === 'Fixed' && t.date >= monthStart(k) && t.date < before)
+    .reduce((s, t) => s + t.amount, 0);
+  return Math.max(0, fixedTotal() - paid);
+}
+
+/** What the banks held when day k began: spends and credits from day k on are put back. */
+const banksAt = (k) => bankTotal() - state.txns.filter((t) => t.bal && t.date >= k).reduce((s, t) => s + Number(t.bal), 0);
+
+const daysLeftIn = (k) => daysBetween(k, monthEnd(k)) + 1;
+
+/** (Money in your banks − fixed costs still to pay) ÷ days left in the month, including day k. */
+const bankBudget = (k) => Math.max(0, (banksAt(k) - fixedDue(k)) / daysLeftIn(k));
+
 /**
  * Today's allowance.
+ * From your banks (when switched on): today and later days use bankBudget; past days keep the plan below,
+ * since old bank balances aren't known.
  * Without rollover it's simply income ÷ days in the month.
  * With rollover, whatever is left of this month's money (since tracking started)
  * is spread evenly over the days left — so a good day raises tomorrow's budget
  * and a bad day lowers it.
  */
 function budgetFor(k) {
+  if (fromBanks() && k >= todayKey()) return bankBudget(k);
   const base = baseDaily(k);
   if (!state.settings.rollover) return base;
   const start = [monthStart(k), state.settings.startDate || k].sort().pop();
@@ -756,7 +781,9 @@ function renderToday() {
       <div class="sub">
         ${remaining < 0
           ? `Over by ${inr(-remaining)} · daily allowance ${inr(budget)}`
-          : `of ${inr(budget)} today · ${fixedTotal() ? `(${inr(state.settings.income)} − ${inr(fixedTotal())} fixed)` : inr(state.settings.income)} ÷ ${daysInMonth(k)} days${state.settings.rollover && Math.round(budget) !== Math.round(baseDaily(k)) ? ' (adjusted)' : ''}`}
+          : fromBanks()
+            ? `of ${inr(budget)} today · (${inr(banksAt(k))} in banks${fixedDue(k) ? ` − ${inr(fixedDue(k))} fixed still to pay` : ''}) ÷ ${daysLeftIn(k)} day${daysLeftIn(k) === 1 ? '' : 's'} left`
+            : `of ${inr(budget)} today · ${fixedTotal() ? `(${inr(state.settings.income)} − ${inr(fixedTotal())} fixed)` : inr(state.settings.income)} ÷ ${daysInMonth(k)} days${state.settings.rollover && Math.round(budget) !== Math.round(baseDaily(k)) ? ' (adjusted)' : ''}`}
       </div>
     </section>
 
@@ -779,7 +806,7 @@ function renderToday() {
       ${txns.length ? txns.map(txnHtml).join('') : '<div class="empty">No spends yet. Easy.</div>'}
     </div>
 
-    ${state.settings.rollover && daysBetween(k, monthEnd(k)) > 0 ? `
+    ${(state.settings.rollover || fromBanks()) && daysBetween(k, monthEnd(k)) > 0 ? `
       <p class="sub" style="text-align:center;margin-top:18px">
         If you stop here, tomorrow's budget is <b style="color:var(--text)">${inr(tomorrow)}</b>
       </p>` : ''}
@@ -788,6 +815,7 @@ function renderToday() {
 
 function previewTomorrow(k) {
   const t = addDays(k, 1);
+  if (fromBanks()) return bankBudget(t);
   if (monthStart(t) !== monthStart(k)) return baseDaily(t);
   return budgetFor(t);
 }
@@ -822,7 +850,8 @@ function renderMonth() {
   const n = daysInMonth(k);
   const lead = (first.getDay() + 6) % 7; // Monday-first
   const monthSpent = spentBetween(monthStart(k), addDays(monthEnd(k), 1));
-  const left = spendable() - monthSpent; // fixed costs are already set aside
+  // From your banks: what's in them now, less fixed costs still to pay. Otherwise: the plan, less what's spent.
+  const left = fromBanks() ? bankTotal() - fixedDue(k, addDays(k, 1)) : spendable() - monthSpent;
   let good = 0, bad = 0;
 
   const cells = [];
@@ -846,7 +875,7 @@ function renderMonth() {
   view.innerHTML = `
     <div class="stats">
       <div class="card stat"><div class="label">Spent this month</div><div class="v red">${inr(monthSpent)}</div></div>
-      <div class="card stat"><div class="label">Left to spend</div><div class="v ${left >= 0 ? 'green' : 'red'}">${left < 0 ? '−' : ''}${inr(left)}</div></div>
+      <div class="card stat"><div class="label">${fromBanks() ? 'Left in your banks' : 'Left to spend'}</div><div class="v ${left >= 0 ? 'green' : 'red'}">${left < 0 ? '−' : ''}${inr(left)}</div></div>
       <div class="card stat"><div class="label">Good days</div><div class="v green">${good}</div></div>
       <div class="card stat"><div class="label">Bad days</div><div class="v red">${bad}</div></div>
     </div>
@@ -1598,7 +1627,13 @@ function renderSettings() {
           <input id="income" name="income" type="number" inputmode="numeric" min="1" value="${s.income}" required />
         </div>
         <label class="toggle">
-          <span>Roll over savings<small>Spend less today → bigger budget tomorrow (and vice-versa).</small></span>
+          <span>Budget from my bank balances<small>${(s.accounts || []).length
+            ? 'Daily budget = (money in your banks − fixed costs still to pay) ÷ days left this month. Off: your income plan.'
+            : 'Add your bank accounts on the Money tab first.'}</small></span>
+          <input type="checkbox" name="fromBanks" ${s.fromBanks ? 'checked' : ''} />
+        </label>
+        <label class="toggle">
+          <span>Roll over savings<small>Spend less today → bigger budget tomorrow (and vice-versa). For the income plan.</small></span>
           <input type="checkbox" name="rollover" ${s.rollover ? 'checked' : ''} />
         </label>
         <label class="toggle">
@@ -2278,13 +2313,14 @@ view.addEventListener('submit', async (e) => {
     const s = state.settings;
     s.income = Number(data.income) || s.income;
     s.rollover = !!data.rollover;
+    s.fromBanks = !!data.fromBanks;
     s.reminderTime = data.reminderTime || '21:00';
     s.notify = !!data.notify;
     s.myName = String(data.myName || '').trim();
     if (s.notify && 'Notification' in window && Notification.permission === 'default') {
       s.notify = (await Notification.requestPermission()) === 'granted';
     }
-    save({ type: 'settings', settings: { income: s.income, rollover: s.rollover, reminderTime: s.reminderTime, notify: s.notify, myName: s.myName } });
+    save({ type: 'settings', settings: { income: s.income, rollover: s.rollover, fromBanks: s.fromBanks, reminderTime: s.reminderTime, notify: s.notify, myName: s.myName } });
     toast('Saved');
     render();
   }
