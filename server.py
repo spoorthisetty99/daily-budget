@@ -53,7 +53,7 @@ KEY = os.environ.get('BUDGET_KEY', '')  # single-user mode: required once the ap
 USERS = os.environ.get('BUDGET_USERS') or os.path.join(ROOT, 'users.json')
 DATA_DIR = os.environ.get('BUDGET_DATA_DIR') or os.path.join(ROOT, 'data')
 LOCK = threading.Lock()
-SERVER_VERSION = 3  # 3: understands {type: 'balance'} ops. app.js warns when the running server is older.
+SERVER_VERSION = 4  # 3: understands {type: 'balance'} ops; 4: budget from bank balances. app.js warns when the running server is older.
 CURRENT = contextvars.ContextVar('data_file', default=DATA)  # the signed-in user's file, per request
 
 # Hosts usually run on UTC; spends must land on the right Indian day.
@@ -274,18 +274,10 @@ def from_banks(s):
     return bool(s['settings'].get('fromBanks')) and bool(s['settings'].get('accounts'))
 
 
-def fixed_due(s, k, before=None):
-    """Fixed costs of k's month not paid yet: a spend tagged Fixed before `before` counts as paid."""
-    before = before or k
-    paid = sum(t['amount'] for t in s['txns']
-               if not t.get('kind') and t.get('category') == 'Fixed' and month_start(k) <= t['date'] < before)
-    return max(0, fixed_total(s) - paid)
-
-
 def bank_budget(s, k):
-    """(Money in the banks when day k began - fixed costs still to pay) / days left in the month."""
+    """Money in the banks when day k began / days left in the month (mirrors app.js)."""
     at_start = bank_total(s) - sum(float(t.get('bal') or 0) for t in s['txns'] if t.get('bal') and t['date'] >= k)
-    return max(0, (at_start - fixed_due(s, k)) / (days_between(k, month_end(k)) + 1))
+    return max(0, at_start / (days_between(k, month_end(k)) + 1))
 
 
 def budget_for(s, k):

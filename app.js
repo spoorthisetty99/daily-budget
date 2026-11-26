@@ -8,7 +8,7 @@ const DEFAULT_STATE = {
   settings: {
     income: 0,
     rollover: true,          // underspend today → higher budget tomorrow
-    fromBanks: false,        // daily budget = (money in your banks − fixed costs still to pay) ÷ days left
+    fromBanks: false,        // daily budget = money in your banks ÷ days left in the month
     reminderTime: '21:00',   // nightly "how did you do" notification
     notify: false,
     startDate: null,         // first day tracking started (YYYY-MM-DD)
@@ -261,21 +261,16 @@ const spentBetween = (from, toExclusive) =>
 const bankTotal = () => (state.settings.accounts || []).reduce((s, a) => s + (Number(a.balance) || 0), 0);
 const fromBanks = () => !!state.settings.fromBanks && (state.settings.accounts || []).length > 0;
 
-/** Fixed costs of k's month not paid yet: a spend tagged Fixed before `before` counts as paid. */
-function fixedDue(k, before = k) {
-  const paid = state.txns
-    .filter((t) => isDaily(t) && t.category === 'Fixed' && t.date >= monthStart(k) && t.date < before)
-    .reduce((s, t) => s + t.amount, 0);
-  return Math.max(0, fixedTotal() - paid);
-}
-
 /** What the banks held when day k began: spends and credits from day k on are put back. */
 const banksAt = (k) => bankTotal() - state.txns.filter((t) => t.bal && t.date >= k).reduce((s, t) => s + Number(t.bal), 0);
 
 const daysLeftIn = (k) => daysBetween(k, monthEnd(k)) + 1;
 
-/** (Money in your banks − fixed costs still to pay) ÷ days left in the month, including day k. */
-const bankBudget = (k) => Math.max(0, (banksAt(k) - fixedDue(k)) / daysLeftIn(k));
+/**
+ * Money in your banks ÷ days left in the month, including day k. Fixed costs aren't taken out: the balances
+ * already show the ones paid, and the app can't tell which are still to come.
+ */
+const bankBudget = (k) => Math.max(0, banksAt(k) / daysLeftIn(k));
 
 /**
  * Today's allowance.
@@ -782,7 +777,7 @@ function renderToday() {
         ${remaining < 0
           ? `Over by ${inr(-remaining)} · daily allowance ${inr(budget)}`
           : fromBanks()
-            ? `of ${inr(budget)} today · (${inr(banksAt(k))} in banks${fixedDue(k) ? ` − ${inr(fixedDue(k))} fixed still to pay` : ''}) ÷ ${daysLeftIn(k)} day${daysLeftIn(k) === 1 ? '' : 's'} left`
+            ? `of ${inr(budget)} today · ${inr(banksAt(k))} in banks ÷ ${daysLeftIn(k)} day${daysLeftIn(k) === 1 ? '' : 's'} left`
             : `of ${inr(budget)} today · ${fixedTotal() ? `(${inr(state.settings.income)} − ${inr(fixedTotal())} fixed)` : inr(state.settings.income)} ÷ ${daysInMonth(k)} days${state.settings.rollover && Math.round(budget) !== Math.round(baseDaily(k)) ? ' (adjusted)' : ''}`}
       </div>
     </section>
@@ -850,8 +845,8 @@ function renderMonth() {
   const n = daysInMonth(k);
   const lead = (first.getDay() + 6) % 7; // Monday-first
   const monthSpent = spentBetween(monthStart(k), addDays(monthEnd(k), 1));
-  // From your banks: what's in them now, less fixed costs still to pay. Otherwise: the plan, less what's spent.
-  const left = fromBanks() ? bankTotal() - fixedDue(k, addDays(k, 1)) : spendable() - monthSpent;
+  // From your banks: what's in them now. Otherwise: the plan, less what's spent.
+  const left = fromBanks() ? bankTotal() : spendable() - monthSpent;
   let good = 0, bad = 0;
 
   const cells = [];
@@ -1628,7 +1623,7 @@ function renderSettings() {
         </div>
         <label class="toggle">
           <span>Budget from my bank balances<small>${(s.accounts || []).length
-            ? 'Daily budget = (money in your banks − fixed costs still to pay) ÷ days left this month. Off: your income plan.'
+            ? 'Daily budget = money in your banks ÷ days left this month. Off: your income plan.'
             : 'Add your bank accounts on the Money tab first.'}</small></span>
           <input type="checkbox" name="fromBanks" ${s.fromBanks ? 'checked' : ''} />
         </label>
